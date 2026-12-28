@@ -11,7 +11,7 @@ import SwiftUI
 import SwiftTerm
 
 class ViewController: UIViewController {
-    private var hostingController: UIHostingController<SSHLoginView>?
+    private var hostingController: UIHostingController<EliasRootView>?
 #if DEBUG
     private var didOpenPointerTestAtLaunch = false
 #endif
@@ -19,7 +19,7 @@ class ViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        let rootView = SSHLoginView()
+        let rootView = EliasRootView()
         let hosting = UIHostingController(rootView: rootView)
         addChild(hosting)
         view.addSubview(hosting.view)

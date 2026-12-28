@@ -42,11 +42,57 @@ private enum SSHClientError: Error {
     case invalidChannelType
 }
 
-private final class AcceptAllHostKeysDelegate: NIOSSHClientServerAuthenticationDelegate {
+
+final class EliasPasswordAuth: NIOSSHClientUserAuthenticationDelegate, @unchecked Sendable {
+    private let username: String
+    private let password: String
+
+    init(username: String, password: String) {
+        self.username = username
+        self.password = password
+    }
+
+    func nextAuthenticationType(
+        availableMethods: NIOSSHAvailableUserAuthenticationMethods,
+        nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>
+    ) {
+        nextChallengePromise.succeed(
+            NIOSSHUserAuthenticationOffer(
+                username: username,
+                serviceName: "ssh-connection",
+                offer: .password(.init(password: password))
+            )
+        )
+    }
+}
+
+@MainActor
+final class BroadcastHub {
+    static let shared = BroadcastHub()
+    private var views: [UUID: SshTerminalView] = [:]
+    var enabled = false
+
+    func register(id: UUID, view: SshTerminalView) { views[id] = view }
+    func unregister(id: UUID) { views[id] = nil }
+
+    func fanout(from sender: SshTerminalView, payload: Data) {
+        guard enabled else { return }
+        for (_, v) in views where v !== sender {
+            v.sendRaw(payload)
+        }
+    }
+
+    func sendTo(_ id: UUID, text: String) {
+        views[id]?.sendRaw(Data(text.utf8))
+    }
+}
+
+final class AcceptAllHostKeysDelegate: NIOSSHClientServerAuthenticationDelegate {
     func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
         validationCompletePromise.succeed(())
     }
 }
+
 
 private final class SSHErrorHandler: ChannelInboundHandler {
     typealias InboundIn = Any
@@ -195,7 +241,7 @@ private final class SSHConnection {
                     let sshHandler = NIOSSHHandler(
                         role: .client(
                             .init(
-                                userAuthDelegate: SimplePasswordDelegate(
+                                userAuthDelegate: EliasPasswordAuth(
                                     username: username,
                                     password: password
                                 ),
@@ -337,6 +383,7 @@ private final class SSHConnection {
 public class SshTerminalView: TerminalView, TerminalViewDelegate {
     private var sshConnection: SSHConnection?
     private var configuredInfo: SSHConnectionInfo?
+    public var paneID: UUID?
     
     public override init (frame: CGRect)
     {
@@ -414,7 +461,13 @@ public class SshTerminalView: TerminalView, TerminalViewDelegate {
     }
     
     public func send(source: TerminalView, data: ArraySlice<UInt8>) {
-        sshConnection?.send(Data(data))
+        let payload = Data(data)
+        sshConnection?.send(payload)
+        BroadcastHub.shared.fanout(from: self, payload: payload)
+    }
+
+    public func sendRaw(_ data: Data) {
+        sshConnection?.send(data)
     }
     
     public func clipboardCopy(source: TerminalView, content: Data) {
