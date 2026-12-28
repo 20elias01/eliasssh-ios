@@ -1,0 +1,30 @@
+name: iOS Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode
+        run: |
+          ls /Applications | grep -i xcode
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+          swift --version
+      - name: Build (unsigned)
+        run: |
+          xcodebuild -project TerminalApp/iOSTerminal.xcodeproj -scheme iOSTerminal -sdk iphoneos -configuration Release -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build | tail -40
+      - name: Package IPA
+        run: |
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/iOSTerminal.app out/Payload/
+          cd out && zip -qr ../EliasSSH.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EliasSSH-ipa
+          path: EliasSSH.ipa
